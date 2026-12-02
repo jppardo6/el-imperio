@@ -95,9 +95,10 @@ const DOMINIO = '@elimperio.app';           // usuarios sin correo: "salon" -> s
 const JSPDF_URL = 'https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js';
 const XLSX_URL = 'https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js';
 const DEF = {
-  bajoMesadaMetro: 130000, recargoTarjeta: 0, cuotas: 1, descEfectivo: 0,
-  pinturaPct: 0, espejoM2: 0, factorProf: 0.5, redondeo: 1000,
-  referencias: [{ nombre: 'Biblioteca', ancho: 100, alto: 175, prof: 30, precio: 100000 }],
+  bajoMesadaMetro: 130000, descEfectivo: 10,
+  pinturaPct: 40, espejoM2: 0, factorProf: 0.5, redondeo: 1000,
+  referencias: [],
+  planes: [{ nombre: 'Visa / Master', cuotas: '3', recargo: 0 }, { nombre: 'Sol', cuotas: '3, 6', recargo: 0 }],
   carpinteros: [{ nombre: 'Carpintero 1', tel: '' }, { nombre: 'Carpintero 2', tel: '' }, { nombre: 'Carpintero 3', tel: '' }, { nombre: 'Carpintero 4', tel: '' }]
 };
 const EP = { pendiente: ['Pendiente', 'amar'], vino: ['Cliente vino', 'azul'], vendido: ['Vendido', 'verde'], no_compro: ['No compró', 'gris'], vencido: ['Vencido', 'rojo'] };
@@ -404,18 +405,26 @@ function verOrden(id) {
     ${esAdmin() ? `<button class="btn peligro chico" data-act="borrarOrden" data-id="${id}">🗑 Eliminar</button>` : ''}</div>`);
 }
 function itemHTML(it, i, quitar) {
-  const extras = [it.detalle, it.pinturaSi ? 'Con pintura' : '', it.espejoM2 > 0 ? `Espejos ${it.espejoM2} m²` : '', it.ajustado ? 'Precio ajustado a mano' : ''].filter(Boolean).join(' · ');
-  return `<div class="item"><div><b>${esc(it.titulo)}</b>${extras ? `<div class="s">${esc(extras)}</div>` : ''}</div><b>${money(it.total)}</b>${quitar ? `<button data-act="quitarItem" data-i="${i}">✕</button>` : ''}</div>`;
+  const extras = [it.detalle, it.pinturaSi ? 'Pintado' : 'Sin pintar', it.espejoM2 > 0 ? `Espejos ${it.espejoM2} m²` : '', it.ajustado ? 'Precio ajustado a mano' : ''].filter(Boolean).join(' · ');
+  const opc = !it.pinturaSi && it.pinturaExtra > 0 ? `<div class="s2">Opcional: pintado + ${money(it.pinturaExtra)}</div>` : '';
+  return `<div class="item"><div><b>${esc(it.titulo)}</b>${extras ? `<div class="s">${esc(extras)}</div>` : ''}${opc}</div><b>${money(it.total)}</b>${quitar ? `<button data-act="quitarItem" data-i="${i}">✕</button>` : ''}</div>`;
 }
 function totalesHTML(t) {
-  return `<div class="tot"><div class="kv"><span>Precio de lista</span><span class="big">${money(t.total)}</span></div>
-  <div class="kv"><span>Con tarjeta${t.cuotas > 1 ? ` (${t.cuotas} cuotas de ${money(t.tarjeta / t.cuotas)})` : ''}</span><span><b>${money(t.tarjeta)}</b></span></div>
-  <div class="kv" style="border:0"><span>En efectivo</span><span><b>${money(t.efectivo)}</b></span></div></div>`;
+  let h = `<div class="tot"><div class="kv"><span>Precio de lista</span><span class="big">${money(t.total)}</span></div>
+  <div class="kv"><span>Efectivo${t.descEfectivo ? ` (−${t.descEfectivo}%)` : ''}</span><span><b>${money(t.efectivo)}</b></span></div>`;
+  if (t.planes) h += t.planes.map(p => `<div class="kv"><span>${esc(p.nombre)}${p.recargo ? ` (+${p.recargo}%)` : ' (sin recargo)'}</span><span>${p.cuotas.map(n => `<b>${n}</b> cuotas de <b>${money(p.total / n)}</b>`).join('<br>')}</span></div>`).join('');
+  else if (t.tarjeta) h += `<div class="kv"><span>Con tarjeta</span><span><b>${money(t.tarjeta)}</b></span></div>`;
+  if (t.pintarTodo > 0) h += `<div class="kv" style="border:0"><span>🎨 Opcional: si lo quiere pintado</span><span><b>+ ${money(t.pintarTodo)}</b></span></div>`;
+  return h + '</div>';
 }
 function calcTotales(items) {
   const c = S.cfg; const total = suma(items, i => i.total);
-  const cuotas = Math.max(1, Math.round(c.cuotas || 1));
-  return { total, tarjeta: redondear(total * (1 + (c.recargoTarjeta || 0) / 100), c.redondeo), cuotas, efectivo: redondear(total * (1 - (c.descEfectivo || 0) / 100), c.redondeo) };
+  const planes = (c.planes || []).map(p => ({
+    nombre: p.nombre, recargo: p.recargo || 0, total: redondear(total * (1 + (p.recargo || 0) / 100), c.redondeo),
+    cuotas: String(p.cuotas).split(/[^\d]+/).map(n => parseInt(n)).filter(n => n > 0)
+  }));
+  const pintarTodo = suma(items.filter(i => !i.pinturaSi), i => i.pinturaExtra || 0);
+  return { total, efectivo: redondear(total * (1 - (c.descEfectivo || 0) / 100), c.redondeo), descEfectivo: c.descEfectivo || 0, planes, pintarTodo };
 }
 
 // Editor de presupuesto
@@ -433,9 +442,8 @@ function editorOrden(base = {}) {
     <option value="man">Otro mueble (precio a mano)</option></select></label>
   <div id="i_dims"></div>
   <label>Detalle (color, estantes, cajones…)<input id="i_det"></label>
-  <label class="chk"><input type="checkbox" id="i_pint"> Con pintura ${c.pinturaPct ? `(+${c.pinturaPct}%)` : '(cargar % en Ajustes)'}</label>
-  <label>Espejos (m²)<input id="i_esp" inputmode="decimal" placeholder="0"></label>
   <label>Precio final a mano (opcional, reemplaza el calculado)<input id="i_aj" inputmode="numeric"></label>
+  <label class="chk"><input type="checkbox" id="i_pint"> El cliente lo quiere pintado ${c.pinturaPct ? `(+${c.pinturaPct}%)` : '(cargar % en Más)'}</label>
   <div class="prev" id="i_prev"></div>
   <button class="btn full" id="i_add" style="margin-top:10px">＋ Agregar al presupuesto</button>
   <h3>Muebles del presupuesto</h3><div id="e_items"></div><div id="e_tot"></div>
@@ -452,14 +460,17 @@ function editorOrden(base = {}) {
   const preview = () => {
     const it = leerItem(); const p = $('#i_prev');
     if (!it) { p.innerHTML = '<span class="s">Completá las medidas para ver el precio</span>'; return; }
-    p.innerHTML = `<div class="kv"><span>Base</span><span>${money(it.base)}</span></div>${it.pintura ? `<div class="kv"><span>+ Pintura</span><span>${money(it.pintura)}</span></div>` : ''}${it.espejo ? `<div class="kv"><span>+ Espejos</span><span>${money(it.espejo)}</span></div>` : ''}<div class="kv" style="border:0"><span>${it.ajustado ? 'Precio a mano' : 'Total del mueble'}</span><span><b style="color:var(--verde)">${money(it.total)}</b></span></div>`;
+    const sinPintar = it.ajustado ? it.total - it.pintura : it.base;
+    p.innerHTML = `<div class="kv"><span>Precio del mueble${it.ajustado ? ' (a mano)' : ''}</span><span><b style="color:var(--verde);font-size:1.15rem">${money(sinPintar)}</b></span></div>
+      ${it.pinturaExtra ? `<div class="kv"><span>🎨 Opcional pintado (+${S.cfg.pinturaPct}%)</span><span>+ ${money(it.pinturaExtra)}</span></div>` : ''}
+      <div class="kv" style="border:0"><span>Se agrega ${it.pinturaSi ? '<b>pintado</b>' : 'sin pintar'}</span><span><b>${money(it.total)}</b></span></div>`;
   };
   $('#i_tipo').onchange = dims;
   $('#modal').oninput = e => { if (e.target.id?.startsWith('i_') || e.target.id?.startsWith('d_')) preview(); };
   $('#i_pint').onchange = preview;
   $('#i_add').onclick = () => {
     const it = leerItem(); if (!it) return toast('Completá las medidas o el precio');
-    E.items.push(it); ['i_det', 'i_esp', 'i_aj'].forEach(k => $('#' + k).value = ''); $('#i_pint').checked = false; dims(); pintarItems(); toast('Agregado');
+    E.items.push(it); ['i_det', 'i_aj'].forEach(k => $('#' + k).value = ''); $('#i_pint').checked = false; dims(); pintarItems(); toast('Agregado');
   };
   const guardar = async btn => {
     E.cliente = $('#e_cli').value.trim(); E.telefono = $('#e_tel').value.trim(); E.pedidoNumero = $('#e_ped').value.trim(); E.notas = $('#e_not').value.trim();
@@ -494,11 +505,11 @@ function leerItem() {
     base = pr; titulo = $('#d_n')?.value.trim() || 'Mueble a medida';
   }
   base = redondear(base, c.redondeo);
-  const pinturaSi = $('#i_pint').checked; const espejoM2 = dec($('#i_esp').value);
-  const pintura = pinturaSi ? redondear(base * (c.pinturaPct || 0) / 100, c.redondeo) : 0;
-  const espejo = espejoM2 > 0 ? redondear(espejoM2 * (c.espejoM2 || 0), c.redondeo) : 0;
-  const aj = num($('#i_aj').value);
-  return { tipo: t === 'bm' ? 'bajomesada' : t === 'man' ? 'manual' : 'referencia', titulo, detalle: $('#i_det').value.trim(), ...med, base, pinturaSi, pintura, espejoM2, espejo, ajustado: aj > 0, total: aj > 0 ? aj : base + pintura + espejo };
+  const aj = num($('#i_aj').value); if (aj > 0) base = aj;
+  const pinturaSi = $('#i_pint').checked; const espejoM2 = 0, espejo = 0;
+  const pinturaExtra = redondear(base * (c.pinturaPct || 0) / 100, c.redondeo);
+  const pintura = pinturaSi ? pinturaExtra : 0;
+  return { tipo: t === 'bm' ? 'bajomesada' : t === 'man' ? 'manual' : 'referencia', titulo, detalle: $('#i_det').value.trim(), ...med, base, pinturaSi, pintura, pinturaExtra, espejoM2, espejo, ajustado: aj > 0, total: base + pintura };
 }
 function pintarItems() {
   $('#e_items').innerHTML = E.items.length ? E.items.map((it, i) => itemHTML(it, i, true)).join('') : '<p class="s">Todavía no agregaste muebles.</p>';
@@ -565,13 +576,16 @@ function llenarMas() {
   if (esAdmin()) h += `
   <h3>Precios y recargos</h3><div class="card">
     <label>Frente de bajo mesada ($ por metro lineal)<input id="c_bm" inputmode="numeric" value="${c.bajoMesadaMetro}"></label>
-    <div class="g2"><label>Recargo tarjeta (%)<input id="c_rt" inputmode="decimal" value="${c.recargoTarjeta}"></label><label>Cuotas<input id="c_cu" inputmode="numeric" value="${c.cuotas}"></label></div>
     <div class="g2"><label>Descuento efectivo (%)<input id="c_de" inputmode="decimal" value="${c.descEfectivo}"></label><label>Pintura (% sobre precio)<input id="c_pi" inputmode="decimal" value="${c.pinturaPct}"></label></div>
-    <div class="g2"><label>Espejo ($ por m²)<input id="c_es" inputmode="numeric" value="${c.espejoM2}"></label><label>Redondear a $<input id="c_re" inputmode="numeric" value="${c.redondeo}"></label></div>
+    <label>Redondear precios a $<input id="c_re" inputmode="numeric" value="${c.redondeo}"></label>
     <label>Peso de la profundidad (0 a 1)<input id="c_fp" inputmode="decimal" value="${c.factorProf}"></label>
     <p class="nota">Ancho y alto escalan proporcional. La profundidad escala con este peso: 0,5 = si la profundidad se duplica, el precio sube 50%.</p>
     <div class="btns"><button class="btn" data-act="guardarPrecios">Guardar precios</button></div></div>
+  <h3>Tarjetas y cuotas</h3><div class="card">
+    ${(c.planes || []).map((x, i) => `<div class="row" style="padding:8px 0;border-bottom:1px solid var(--linea)"><div><b>${esc(x.nombre)}</b><div class="s">Cuotas: ${esc(x.cuotas)} · ${x.recargo ? 'recargo ' + x.recargo + '%' : 'sin recargo'}</div></div><span><button class="btn sec chico" data-act="editPlan" data-i="${i}">✏️</button> <button class="btn peligro chico" data-act="borrarPlan" data-i="${i}">🗑</button></span></div>`).join('')}
+    <div class="btns"><button class="btn sec" data-act="editPlan" data-i="-1">＋ Agregar tarjeta</button></div></div>
   <h3>Muebles de referencia</h3><div class="card">
+    ${c.referencias.length ? '' : '<p class="s">Todavía no cargaste muebles. Agregá los que usás de referencia (ancho, alto, profundidad y precio).</p>'}
     ${c.referencias.map((r, i) => `<div class="row" style="padding:8px 0;border-bottom:1px solid var(--linea)"><div><b>${esc(r.nombre)}</b><div class="s">${r.ancho}×${r.alto}×${r.prof} cm · ${money(r.precio)}</div></div><span><button class="btn sec chico" data-act="editRef" data-i="${i}">✏️</button> <button class="btn peligro chico" data-act="borrarRef" data-i="${i}">🗑</button></span></div>`).join('')}
     <div class="btns"><button class="btn sec" data-act="editRef" data-i="-1">＋ Agregar mueble de referencia</button></div></div>
   <h3>Carpinteros</h3><div class="card">
@@ -582,7 +596,7 @@ function llenarMas() {
       ${u.id === S.perfil.uid ? '<span class="b verde">Vos</span>' : `<button class="btn ${u.activo ? 'sec' : ''} chico" data-act="toggleUsuario" data-id="${u.id}">${u.activo ? 'Desactivar' : 'Activar'}</button>`}</div>`).join('')}
     <div class="btns"><button class="btn sec" data-act="nuevoUsuario">＋ Nuevo usuario</button></div></div>
   <h3>Respaldo</h3><div class="card"><p class="s">Descargá todos los pedidos y presupuestos en un Excel.</p><div class="btns"><button class="btn" data-act="exportar">⬇️ Exportar a Excel</button></div></div>`;
-  h += `<p class="nota" style="text-align:center;margin-top:20px">El Imperio del Pino · v1.0</p>`;
+  h += `<p class="nota" style="text-align:center;margin-top:20px">El Imperio del Pino · v1.1</p>`;
   $('#vb').innerHTML = h;
 }
 async function guardarCfg(d, ok = 'Guardado') {
@@ -663,8 +677,8 @@ const ACT = {
   borrarOrden: async d => { if (!await confirmar('¿Eliminar este presupuesto?')) return; try { await deleteDoc(doc(db, 'ordenes', d.id)); cerrarModal(); toast('Eliminado'); } catch (e) { toast(errMsg(e)); } },
   salir: async () => { if (await confirmar('¿Cerrar sesión?')) { S.tab = 'inicio'; signOut(auth); } },
   guardarPrecios: () => guardarCfg({
-    bajoMesadaMetro: num($('#c_bm').value), recargoTarjeta: dec($('#c_rt').value), cuotas: Math.max(1, num($('#c_cu').value)),
-    descEfectivo: dec($('#c_de').value), pinturaPct: dec($('#c_pi').value), espejoM2: num($('#c_es').value),
+    bajoMesadaMetro: num($('#c_bm').value),
+    descEfectivo: dec($('#c_de').value), pinturaPct: dec($('#c_pi').value),
     redondeo: num($('#c_re').value), factorProf: Math.min(1, Math.max(0, dec($('#c_fp').value)))
   }, 'Precios guardados'),
   editRef: async d => {
@@ -677,7 +691,15 @@ const ACT = {
     if (!n.nombre || !n.ancho || !n.alto || !n.prof || !n.precio) return toast('Completá todos los datos');
     const refs = [...S.cfg.referencias]; if (i < 0) refs.push(n); else refs[i] = n; guardarCfg({ referencias: refs });
   },
-  borrarRef: async d => { if (S.cfg.referencias.length <= 1) return toast('Tiene que quedar al menos una'); if (!await confirmar('¿Eliminar esta referencia?')) return; const r = [...S.cfg.referencias]; r.splice(+d.i, 1); guardarCfg({ referencias: r }); },
+  borrarRef: async d => { if (!await confirmar('¿Eliminar esta referencia?')) return; const r = [...S.cfg.referencias]; r.splice(+d.i, 1); guardarCfg({ referencias: r }); },
+  editPlan: async d => {
+    const i = +d.i, p = (S.cfg.planes || [])[i] || { nombre: '', cuotas: '3', recargo: 0 };
+    const v = await pedir(i < 0 ? 'Nueva tarjeta' : 'Editar tarjeta', [{ label: 'Nombre (ej: Visa / Master)', valor: p.nombre },
+      { label: 'Cuotas (ej: 3 o 3, 6)', valor: p.cuotas }, { label: 'Recargo % (0 = sin recargo)', valor: p.recargo, modo: 'decimal' }]);
+    if (!v || !v[0].trim() || !v[1].trim()) return;
+    const l = [...(S.cfg.planes || [])]; const n = { nombre: v[0].trim(), cuotas: v[1].trim(), recargo: dec(v[2]) }; if (i < 0) l.push(n); else l[i] = n; guardarCfg({ planes: l });
+  },
+  borrarPlan: async d => { if (!await confirmar('¿Quitar esta tarjeta?')) return; const l = [...(S.cfg.planes || [])]; l.splice(+d.i, 1); guardarCfg({ planes: l }); },
   editCarp: async d => {
     const i = +d.i, c = S.cfg.carpinteros[i] || { nombre: '', tel: '' };
     const v = await pedir(i < 0 ? 'Nuevo carpintero' : 'Editar carpintero', [{ label: 'Nombre', valor: c.nombre }, { label: 'Teléfono (opcional)', valor: c.tel, tipo: 'tel' }]);
@@ -709,7 +731,7 @@ const ACT = {
       }))), 'Pedidos');
       X.utils.book_append_sheet(wb, X.utils.json_to_sheet(S.ordenes.map(o => ({
         Numero: o.numero, Fecha: fd(o.creado), Cliente: o.cliente, Telefono: o.telefono, 'Pedido online': o.pedidoNumero || '',
-        Detalle: (o.items || []).map(i => i.titulo + (i.detalle ? ` (${i.detalle})` : '')).join(' | '), Total: o.total, Tarjeta: o.tarjeta, Efectivo: o.efectivo,
+        Detalle: (o.items || []).map(i => i.titulo + (i.detalle ? ` (${i.detalle})` : '')).join(' | '), Total: o.total, Efectivo: o.efectivo, Cuotas: (o.planes || []).map(p => p.nombre + ': ' + p.cuotas.map(n => n + 'x' + Math.round(p.total / n)).join(' / ')).join(' | '),
         Estado: EO[o.estado]?.[0] || o.estado, Boleta: o.boleta, Carpintero: o.carpintero, 'Fecha entrega': o.fechaEntrega ? fdi(o.fechaEntrega) : '',
         Asignado: o.fechaAsignado ? fd(o.fechaAsignado) : '', Finalizado: o.fechaFinalizado ? fd(o.fechaFinalizado) : '', 'Dias carpintero': o.fechaAsignado && o.fechaFinalizado ? dias(o) : ''
       }))), 'Presupuestos');
