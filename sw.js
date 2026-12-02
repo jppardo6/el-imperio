@@ -1,6 +1,6 @@
 // Service worker: permite instalar la app y abrirla sin conexión.
 // Primero intenta la red (para recibir actualizaciones); si no hay, usa la copia guardada.
-const CACHE = 'imperio-v2';
+const CACHE = 'imperio-v3';
 const FILES = ['./', './index.html', './config.js', './manifest.json', './logo.png', './icon-192.png', './icon-512.png'];
 
 self.addEventListener('install', e => {

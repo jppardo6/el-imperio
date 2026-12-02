@@ -55,6 +55,13 @@ label.chk input{width:22px;height:22px;margin:0;accent-color:var(--verde)}
 .prev{background:var(--bg);border:1px dashed var(--linea);border-radius:10px;padding:10px 12px;margin-top:12px}
 .tot{background:var(--bg3);border-radius:12px;padding:12px 14px;margin-top:12px}
 .tot .kv{border-color:#4a4a58}.tot .big{font-size:1.25rem;color:var(--verde);font-weight:800}
+.cajas{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:6px}
+.caja{background:var(--bg);border-radius:10px;padding:10px;border:1px solid var(--linea)}
+.caja small{display:block;color:var(--txt2);font-size:.78rem;margin-bottom:4px}
+.caja>b{display:block;font-size:1.1rem}.caja>b.v{color:var(--verde)}.caja>span{color:var(--txt2);font-size:.78rem}
+.caja.pin{border-color:#74CD5966}
+.caja .pl{display:flex;justify-content:space-between;gap:6px;font-size:.85rem;margin-top:2px}.caja .pl span{color:var(--txt2)}
+.caja .cu{font-size:.78rem;color:var(--verde);font-weight:700;margin-top:6px}
 .item{display:flex;gap:10px;align-items:flex-start;background:var(--bg);border-radius:10px;padding:10px;margin-top:8px}
 .item div{flex:1}.item button{background:none;border:0;color:var(--rojo);font-size:1.3rem;padding:0 4px}
 .vacio{text-align:center;color:var(--txt2);padding:30px 10px}
@@ -410,12 +417,17 @@ function itemHTML(it, i, quitar) {
   return `<div class="item"><div><b>${esc(it.titulo)}</b>${extras ? `<div class="s">${esc(extras)}</div>` : ''}${opc}</div><b>${money(it.total)}</b>${quitar ? `<button data-act="quitarItem" data-i="${i}">✕</button>` : ''}</div>`;
 }
 function totalesHTML(t) {
-  let h = `<div class="tot"><div class="kv"><span>Precio de lista</span><span class="big">${money(t.total)}</span></div>
-  <div class="kv"><span>Efectivo${t.descEfectivo ? ` (−${t.descEfectivo}%)` : ''}</span><span><b>${money(t.efectivo)}</b></span></div>`;
-  if (t.planes) h += t.planes.map(p => `<div class="kv"><span>${esc(p.nombre)}${p.recargo ? ` (+${p.recargo}%)` : ' (sin recargo)'}</span><span>${p.cuotas.map(n => `<b>${n}</b> cuotas de <b>${money(p.total / n)}</b>`).join('<br>')}</span></div>`).join('');
-  else if (t.tarjeta) h += `<div class="kv"><span>Con tarjeta</span><span><b>${money(t.tarjeta)}</b></span></div>`;
-  if (t.pintarTodo > 0) h += `<div class="kv" style="border:0"><span>🎨 Opcional: si lo quiere pintado</span><span><b>+ ${money(t.pintarTodo)}</b></span></div>`;
-  return h + '</div>';
+  const r = S.cfg.redondeo, pint = t.pintarTodo || 0, tp = t.total + pint;
+  const dosLineas = (a, b) => pint > 0 ? `<div class="pl"><span>Sin pintar</span><b>${a}</b></div><div class="pl"><span>Pintado</span><b>${b}</b></div>` : `<div class="pl"><b>${a}</b></div>`;
+  let cajas = `<div class="caja pin"><small>🎨 Pintura</small>${pint > 0 ? `<b class="v">+ ${money(pint)}</b><span>Total pintado ${money(tp)}</span>` : `<b>${(t.total && !pint) ? 'Incluida' : '—'}</b><span>${S.cfg.pinturaPct}% del precio</span>`}</div>`;
+  const ef = t.descEfectivo || 0;
+  cajas += `<div class="caja"><small>💵 Efectivo${ef ? ` −${ef}%` : ''}</small>${dosLineas(money(t.efectivo), money(redondear(tp * (1 - ef / 100), r)))}</div>`;
+  if (t.planes) cajas += t.planes.map(p => {
+    const f = 1 + (p.recargo || 0) / 100, totP = redondear(tp * f, r);
+    return `<div class="caja"><small>💳 ${esc(p.nombre)}${p.recargo ? ` +${p.recargo}%` : ''}</small>${p.cuotas.map(n => `<div class="cu">${n} cuotas</div>${dosLineas(money(p.total / n), money(totP / n))}`).join('')}</div>`;
+  }).join('');
+  else if (t.tarjeta) cajas += `<div class="caja"><small>💳 Tarjeta</small><div class="pl"><b>${money(t.tarjeta)}</b></div></div>`;
+  return `<div class="tot"><div class="kv" style="border:0"><span>Precio de lista${pint > 0 ? ' (sin pintar)' : ''}</span><span class="big">${money(t.total)}</span></div><div class="cajas">${cajas}</div></div>`;
 }
 function calcTotales(items) {
   const c = S.cfg; const total = suma(items, i => i.total);
@@ -596,7 +608,7 @@ function llenarMas() {
       ${u.id === S.perfil.uid ? '<span class="b verde">Vos</span>' : `<button class="btn ${u.activo ? 'sec' : ''} chico" data-act="toggleUsuario" data-id="${u.id}">${u.activo ? 'Desactivar' : 'Activar'}</button>`}</div>`).join('')}
     <div class="btns"><button class="btn sec" data-act="nuevoUsuario">＋ Nuevo usuario</button></div></div>
   <h3>Respaldo</h3><div class="card"><p class="s">Descargá todos los pedidos y presupuestos en un Excel.</p><div class="btns"><button class="btn" data-act="exportar">⬇️ Exportar a Excel</button></div></div>`;
-  h += `<p class="nota" style="text-align:center;margin-top:20px">El Imperio del Pino · v1.1</p>`;
+  h += `<p class="nota" style="text-align:center;margin-top:20px">El Imperio del Pino · v1.2</p>`;
   $('#vb').innerHTML = h;
 }
 async function guardarCfg(d, ok = 'Guardado') {
