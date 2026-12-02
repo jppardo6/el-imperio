@@ -104,10 +104,32 @@ const XLSX_URL = 'https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min
 const DEF = {
   bajoMesadaMetro: 130000, descEfectivo: 10,
   pinturaPct: 40, espejoM2: 0, factorProf: 0.5, redondeo: 1000,
-  referencias: [],
+  referencias: null,
   planes: [{ nombre: 'Visa / Master', cuotas: '3', recargo: 0 }, { nombre: 'Sol', cuotas: '3, 6', recargo: 0 }],
   carpinteros: [{ nombre: 'Carpintero 1', tel: '' }, { nombre: 'Carpintero 2', tel: '' }, { nombre: 'Carpintero 3', tel: '' }, { nombre: 'Carpintero 4', tel: '' }]
 };
+// Lista de muebles del local (ancho = frente, alto, prof en cm). modo 'm2' = se calcula por superficie (largo x ancho)
+const LISTA_LOCAL = [
+  { nombre: 'Alacena', ancho: 120, alto: 45, prof: 35, precio: 139000 },
+  { nombre: 'Alzada de ropero', ancho: 120, alto: 60, prof: 40, precio: 187000 },
+  { nombre: 'Bahiut 0,80', ancho: 120, alto: 80, prof: 40, precio: 247000 },
+  { nombre: 'Bahiut 1 m', ancho: 120, alto: 100, prof: 45, precio: 275000 },
+  { nombre: 'Bajo mesada', ancho: 120, alto: 80, prof: 50, precio: 242000 },
+  { nombre: 'Bar', ancho: 120, alto: 100, prof: 45, precio: 353000 },
+  { nombre: 'Baúl', ancho: 100, alto: 50, prof: 50, precio: 108000 },
+  { nombre: 'Biblioteca', ancho: 100, alto: 175, prof: 35, precio: 177000 },
+  { nombre: 'Chifonier 6 cajones', ancho: 60, alto: 110, prof: 40, precio: 152000 },
+  { nombre: 'Cómoda', ancho: 100, alto: 90, prof: 40, precio: 251000 },
+  { nombre: 'Desayunador', ancho: 100, alto: 100, prof: 40, precio: 120000 },
+  { nombre: 'Despensero', ancho: 80, alto: 175, prof: 40, precio: 275000 },
+  { nombre: 'Escritorio (hasta 4 cajones)', ancho: 100, alto: 80, prof: 40, precio: 190000 },
+  { nombre: 'Mesa', modo: 'm2', ancho: 120, alto: 80, prof: 80, precio: 244000 },
+  { nombre: 'Mesa quesera', ancho: 100, alto: 80, prof: 40, precio: 151000 },
+  { nombre: 'Ropero eco', ancho: 120, alto: 235, prof: 50, precio: 350000 },
+  { nombre: 'Ropero macizo', ancho: 120, alto: 175, prof: 45, precio: 328000 },
+  { nombre: 'Toallero', ancho: 80, alto: 175, prof: 45, precio: 110000 },
+  { nombre: 'Vestidor', ancho: 120, alto: 175, prof: 40, precio: 308000 }
+];
 const EP = { pendiente: ['Pendiente', 'amar'], vino: ['Cliente vino', 'azul'], vendido: ['Vendido', 'verde'], no_compro: ['No compró', 'gris'], vencido: ['Vencido', 'rojo'] };
 const EO = { presupuesto: ['Presupuesto', 'gris'], pendiente: ['Pendiente', 'amar'], asignado: ['Asignado', 'azul'], fabricacion: ['En fabricación', 'viol'], finalizado: ['Finalizado', 'verde'] };
 const PAGOS = ['Efectivo', 'Transferencia', 'Débito', 'Crédito', 'Otro'];
@@ -199,7 +221,7 @@ function suscribir() {
   S.subs.push(onSnapshot(query(collection(db, 'ordenes'), orderBy('creado', 'desc'), limit(2000)), s => {
     S.ordenes = s.docs.map(d => ({ id: d.id, ...d.data() })); refrescar();
   }, e => console.error(e)));
-  S.subs.push(onSnapshot(doc(db, 'config', 'general'), s => { S.cfg = { ...DEF, ...(s.exists() ? s.data() : {}) }; refrescar(); }));
+  S.subs.push(onSnapshot(doc(db, 'config', 'general'), s => { S.cfg = { ...DEF, ...(s.exists() ? s.data() : {}) }; if (!Array.isArray(S.cfg.referencias) || !S.cfg.referencias.length) S.cfg.referencias = LISTA_LOCAL; refrescar(); }));
   if (esAdmin()) S.subs.push(onSnapshot(collection(db, 'usuarios'), s => { S.usuarios = s.docs.map(d => ({ id: d.id, ...d.data() })); refrescar(); }));
 }
 
@@ -449,8 +471,8 @@ function editorOrden(base = {}) {
   <label>Pedido online (opcional)<input id="e_ped" value="${esc(E.pedidoNumero)}" placeholder="Ej: P-0012"></label>
   <h3>Agregar mueble</h3>
   <label>Tipo<select id="i_tipo">
-    ${c.referencias.map((r, i) => `<option value="r${i}">${esc(r.nombre)} (ref. ${r.ancho}×${r.alto}×${r.prof} = ${money(r.precio)})</option>`).join('')}
-    <option value="bm">Frente de bajo mesada (${money(c.bajoMesadaMetro)} el metro)</option>
+    ${c.referencias.map((r, i) => [r, i]).sort((x, y) => x[0].nombre.localeCompare(y[0].nombre, 'es')).map(([r, i]) => `<option value="r${i}">${esc(r.nombre)}</option>`).join('')}
+    <option value="bm">Frente de bajo mesada (por metro)</option>
     <option value="man">Otro mueble (precio a mano)</option></select></label>
   <div id="i_dims"></div>
   <label>Detalle (color, estantes, cajones…)<input id="i_det"></label>
@@ -464,7 +486,8 @@ function editorOrden(base = {}) {
       `<button class="btn sec" id="e_ok" data-e="presupuesto">💾 Guardar presupuesto</button><button class="btn" id="e_ok2" data-e="pendiente">✅ Cliente aceptó</button>`}</div>`);
   const dims = () => {
     const t = $('#i_tipo').value;
-    if (t.startsWith('r')) { const r = c.referencias[+t.slice(1)]; $('#i_dims').innerHTML = `<div class="g3"><label>Ancho (cm)<input id="d_a" inputmode="decimal" value="${r.ancho}"></label><label>Alto (cm)<input id="d_h" inputmode="decimal" value="${r.alto}"></label><label>Prof. (cm)<input id="d_p" inputmode="decimal" value="${r.prof}"></label></div>`; }
+    if (t.startsWith('r') && c.referencias[+t.slice(1)].modo === 'm2') { const r = c.referencias[+t.slice(1)]; $('#i_dims').innerHTML = `<div class="g2"><label>Largo (cm)<input id="d_a" inputmode="decimal" value="${r.ancho}"></label><label>Ancho (cm)<input id="d_p" inputmode="decimal" value="${r.prof}"></label></div>`; }
+    else if (t.startsWith('r')) { const r = c.referencias[+t.slice(1)]; $('#i_dims').innerHTML = `<div class="g3"><label>Ancho (cm)<input id="d_a" inputmode="decimal" value="${r.ancho}"></label><label>Alto (cm)<input id="d_h" inputmode="decimal" value="${r.alto}"></label><label>Prof. (cm)<input id="d_p" inputmode="decimal" value="${r.prof}"></label></div>`; }
     else if (t === 'bm') $('#i_dims').innerHTML = `<label>Metros lineales<input id="d_m" inputmode="decimal" placeholder="Ej: 2,5"></label>`;
     else $('#i_dims').innerHTML = `<label>Nombre del mueble<input id="d_n" placeholder="Ej: Rack TV"></label><label>Precio<input id="d_pr" inputmode="numeric"></label>`;
     preview();
@@ -505,7 +528,16 @@ function editorOrden(base = {}) {
 function leerItem() {
   const c = S.cfg, t = $('#i_tipo').value; let base = 0, titulo = '', med = {};
   if (t.startsWith('r')) {
-    const r = c.referencias[+t.slice(1)]; const a = dec($('#d_a')?.value), h = dec($('#d_h')?.value), p = dec($('#d_p')?.value);
+    const r = c.referencias[+t.slice(1)]; const a = dec($('#d_a')?.value), p = dec($('#d_p')?.value);
+    if (r.modo === 'm2') {
+      if (!a || !p || !r.ancho || !r.prof) return null;
+      base = r.precio * (a * p) / (r.ancho * r.prof); titulo = `${r.nombre} ${a}×${p} cm`; med = { largo: a, ancho: p, ref: r.nombre };
+      base = redondear(base, c.redondeo);
+      const aj0 = num($('#i_aj').value); if (aj0 > 0) base = aj0;
+      const pinturaExtra0 = redondear(base * (c.pinturaPct || 0) / 100, c.redondeo), pinturaSi0 = $('#i_pint').checked;
+      return { tipo: 'referencia', titulo, detalle: $('#i_det').value.trim(), ...med, base, pinturaSi: pinturaSi0, pintura: pinturaSi0 ? pinturaExtra0 : 0, pinturaExtra: pinturaExtra0, espejoM2: 0, espejo: 0, ajustado: aj0 > 0, total: base + (pinturaSi0 ? pinturaExtra0 : 0) };
+    }
+    const h = dec($('#d_h')?.value);
     if (!a || !h || !p || !r.ancho || !r.alto || !r.prof) return null;
     base = r.precio * (a / r.ancho) * (h / r.alto) * (1 + (p / r.prof - 1) * (c.factorProf ?? 0.5));
     titulo = `${r.nombre} ${a}×${h}×${p} cm`; med = { ancho: a, alto: h, prof: p, ref: r.nombre };
@@ -597,9 +629,10 @@ function llenarMas() {
     ${(c.planes || []).map((x, i) => `<div class="row" style="padding:8px 0;border-bottom:1px solid var(--linea)"><div><b>${esc(x.nombre)}</b><div class="s">Cuotas: ${esc(x.cuotas)} · ${x.recargo ? 'recargo ' + x.recargo + '%' : 'sin recargo'}</div></div><span><button class="btn sec chico" data-act="editPlan" data-i="${i}">✏️</button> <button class="btn peligro chico" data-act="borrarPlan" data-i="${i}">🗑</button></span></div>`).join('')}
     <div class="btns"><button class="btn sec" data-act="editPlan" data-i="-1">＋ Agregar tarjeta</button></div></div>
   <h3>Muebles de referencia</h3><div class="card">
-    ${c.referencias.length ? '' : '<p class="s">Todavía no cargaste muebles. Agregá los que usás de referencia (ancho, alto, profundidad y precio).</p>'}
-    ${c.referencias.map((r, i) => `<div class="row" style="padding:8px 0;border-bottom:1px solid var(--linea)"><div><b>${esc(r.nombre)}</b><div class="s">${r.ancho}×${r.alto}×${r.prof} cm · ${money(r.precio)}</div></div><span><button class="btn sec chico" data-act="editRef" data-i="${i}">✏️</button> <button class="btn peligro chico" data-act="borrarRef" data-i="${i}">🗑</button></span></div>`).join('')}
-    <div class="btns"><button class="btn sec" data-act="editRef" data-i="-1">＋ Agregar mueble de referencia</button></div></div>
+    <p class="nota">El vendedor solo ve el nombre. Medidas: frente × alto × profundidad.</p>
+    ${c.referencias.map((r, i) => [r, i]).sort((x, y) => x[0].nombre.localeCompare(y[0].nombre, 'es')).map(([r, i]) => `<div class="row" style="padding:8px 0;border-bottom:1px solid var(--linea)"><div><b>${esc(r.nombre)}</b><div class="s">${r.modo === 'm2' ? `${r.ancho}×${r.prof} cm (por m²)` : `${r.ancho}×${r.alto}×${r.prof} cm`} · ${money(r.precio)}</div></div><span><button class="btn sec chico" data-act="editRef" data-i="${i}">✏️</button> <button class="btn peligro chico" data-act="borrarRef" data-i="${i}">🗑</button></span></div>`).join('')}
+    <div class="btns"><button class="btn sec" data-act="editRef" data-i="-1">＋ Agregar mueble de referencia</button></div>
+    <div class="btns"><button class="btn sec chico" data-act="cargarLista">↺ Restaurar lista del local (${LISTA_LOCAL.length} muebles)</button></div></div>
   <h3>Carpinteros</h3><div class="card">
     ${c.carpinteros.map((x, i) => `<div class="row" style="padding:8px 0;border-bottom:1px solid var(--linea)"><div><b>${esc(x.nombre)}</b>${x.tel ? `<div class="s">${esc(x.tel)}</div>` : ''}</div><span><button class="btn sec chico" data-act="editCarp" data-i="${i}">✏️</button> <button class="btn peligro chico" data-act="borrarCarp" data-i="${i}">🗑</button></span></div>`).join('')}
     <div class="btns"><button class="btn sec" data-act="editCarp" data-i="-1">＋ Agregar carpintero</button></div></div>
@@ -608,7 +641,7 @@ function llenarMas() {
       ${u.id === S.perfil.uid ? '<span class="b verde">Vos</span>' : `<button class="btn ${u.activo ? 'sec' : ''} chico" data-act="toggleUsuario" data-id="${u.id}">${u.activo ? 'Desactivar' : 'Activar'}</button>`}</div>`).join('')}
     <div class="btns"><button class="btn sec" data-act="nuevoUsuario">＋ Nuevo usuario</button></div></div>
   <h3>Respaldo</h3><div class="card"><p class="s">Descargá todos los pedidos y presupuestos en un Excel.</p><div class="btns"><button class="btn" data-act="exportar">⬇️ Exportar a Excel</button></div></div>`;
-  h += `<p class="nota" style="text-align:center;margin-top:20px">El Imperio del Pino · v1.2</p>`;
+  h += `<p class="nota" style="text-align:center;margin-top:20px">El Imperio del Pino · v1.3</p>`;
   $('#vb').innerHTML = h;
 }
 async function guardarCfg(d, ok = 'Guardado') {
@@ -696,13 +729,15 @@ const ACT = {
   editRef: async d => {
     const i = +d.i, r = S.cfg.referencias[i] || { nombre: '', ancho: '', alto: '', prof: '', precio: '' };
     const v = await pedir(i < 0 ? 'Nuevo mueble de referencia' : 'Editar referencia', [
-      { label: 'Nombre (ej: Biblioteca)', valor: r.nombre }, { label: 'Ancho (cm)', valor: r.ancho, modo: 'decimal' },
-      { label: 'Alto (cm)', valor: r.alto, modo: 'decimal' }, { label: 'Profundidad (cm)', valor: r.prof, modo: 'decimal' }, { label: 'Precio al cliente ($)', valor: r.precio, modo: 'numeric' }]);
+      { label: 'Nombre (es lo único que ve el vendedor)', valor: r.nombre }, { label: 'Frente / largo (cm)', valor: r.ancho, modo: 'decimal' },
+      { label: 'Alto (cm)', valor: r.alto, modo: 'decimal' }, { label: 'Profundidad / ancho (cm)', valor: r.prof, modo: 'decimal' }, { label: 'Precio al cliente ($)', valor: r.precio, modo: 'numeric' },
+      { label: 'Cálculo', tipo: 'select', valor: r.modo === 'm2' ? 'm2' : 'vol', opciones: [['vol', 'Por medidas (frente, alto y profundidad)'], ['m2', 'Por m² (mesas: largo × ancho)']] }]);
     if (!v) return;
-    const n = { nombre: v[0].trim(), ancho: dec(v[1]), alto: dec(v[2]), prof: dec(v[3]), precio: num(v[4]) };
-    if (!n.nombre || !n.ancho || !n.alto || !n.prof || !n.precio) return toast('Completá todos los datos');
+    const n = { nombre: v[0].trim(), ancho: dec(v[1]), alto: dec(v[2]) || 80, prof: dec(v[3]), precio: num(v[4]) }; if (v[5] === 'm2') n.modo = 'm2';
+    if (!n.nombre || !n.ancho || !n.prof || !n.precio || (!n.modo && !dec(v[2]))) return toast('Completá todos los datos');
     const refs = [...S.cfg.referencias]; if (i < 0) refs.push(n); else refs[i] = n; guardarCfg({ referencias: refs });
   },
+  cargarLista: async () => { if (!await confirmar(`¿Reemplazar los muebles de referencia por la lista del local (${LISTA_LOCAL.length})?`)) return; guardarCfg({ referencias: LISTA_LOCAL }, 'Lista cargada'); },
   borrarRef: async d => { if (!await confirmar('¿Eliminar esta referencia?')) return; const r = [...S.cfg.referencias]; r.splice(+d.i, 1); guardarCfg({ referencias: r }); },
   editPlan: async d => {
     const i = +d.i, p = (S.cfg.planes || [])[i] || { nombre: '', cuotas: '3', recargo: 0 };
